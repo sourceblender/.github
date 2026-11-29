@@ -136,7 +136,18 @@ class Resolve(unittest.TestCase):
         with self.assertRaises(r.Stop):
             r.resolve('v1.0.0', [])
 
-    def test_resolve_accepts_no_images_publish_does_not(self):
-        self.assertEqual(r.images_arg('', allow_none=True), [])
+    def test_only_an_explicit_source_only_allows_no_images(self):
+        self.assertEqual(r.images_arg('', source_only=True), [])
         with self.assertRaises(r.Stop):
             r.images_arg('')
+
+    def test_source_only_refuses_images(self):
+        with self.assertRaises(r.Stop):
+            r.images_arg('img', source_only=True)
+
+    def test_source_only_flag_values(self):
+        self.assertTrue(r.source_only_arg('true'))
+        self.assertFalse(r.source_only_arg('false'))
+        self.assertFalse(r.source_only_arg(''))
+        with self.assertRaises(r.Stop):
+            r.source_only_arg('yes')

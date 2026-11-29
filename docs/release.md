@@ -38,10 +38,9 @@ health is not `healthy`.
 
 - Publish, resolve and report are `uses:` of these shared workflows in every repo, never copies.
 - A version name is never moved to a different digest; cut a new version instead.
-- Callers pin one released commit of this repo in both places: `uses: …@<commit> # vX.Y.Z`
-  and `shared-ref: <commit> # vX.Y.Z`, so the workflow and the `release.py` it runs come from
-  the same commit. `shared-ref` is required and must be a full 40-character commit (v1.1.0);
-  a caller that leaves it out fails instead of quietly running main. Upgrade both lines
-  together, in a reviewed PR.
-- A platform that builds from source (the LiveKit worker) passes no `images` to resolve: the
-  release is source-only, and resolve still requires the published Release and its commit.
+- A platform that builds from source (the LiveKit worker) calls resolve with `source-only: true`
+  and no `images`: resolve still requires the published Release and its commit, and reads no
+  image. Without `source-only`, an empty image list is refused, so forgetting `images` cannot
+  turn a release source-only.
+- Callers pin `@main` (and `shared-ref: main`) until these workflows have their own version;
+  then both pin that version.

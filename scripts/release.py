@@ -84,14 +84,22 @@ def manifest(image, ref, token):
     return digest, header.get('content-type'), body
 
 
-def images_arg(raw, allow_none=False):
+def images_arg(raw, source_only=False):
     images = [line.strip() for line in raw.splitlines() if line.strip()]
     for image in images:
         if not re.fullmatch(r'[a-z0-9][a-z0-9._-]*', image):
             raise Stop(f'bad image name {image!r}')
-    if not images and not allow_none:
+    if source_only and images:
+        raise Stop('a source-only release names no images')
+    if not images and not source_only:
         raise Stop('no images given')
     return images
+
+
+def source_only_arg(raw):
+    if raw not in ('', 'true', 'false'):
+        raise Stop(f'source-only must be true or false, got {raw!r}')
+    return raw == 'true'
 
 
 def output(**values):
@@ -197,7 +205,7 @@ def main(argv):
     if cmd == 'publish':
         publish(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'resolve':
-        resolve(e('TAG', ''), images_arg(e('IMAGES', ''), allow_none=True), e('SOURCE_TAG', 'sha-{commit}'))
+        resolve(e('TAG', ''), images_arg(e('IMAGES', ''), source_only_arg(e('SOURCE_ONLY', ''))), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'report':
         report(e('VERSION', ''), e('COMMIT', ''), e('DIGESTS', ''), e('DEPLOY_ID', ''), e('RUNNING', ''), e('HEALTH', ''))
     else:
