@@ -1,0 +1,62 @@
+# Shared: give a commit's existing images their version name and publish the GitHub Release.
+# Called on push of a version tag (vX.Y.Z, or <service>-vX.Y.Z in pulse-tools). See docs/release.md.
+name: publish-version
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The Git tag being published
+        type: string
+        required: true
+      images:
+        description: Newline-separated image names under ghcr.io/sourceblender
+        type: string
+        required: true
+      source-tag:
+        description: Tag of the commit's image; {commit} is replaced with the full commit
+        type: string
+        default: 'sha-{commit}'
+      runs-on:
+        description: JSON array of runner labels
+        type: string
+        default: '["self-hosted","linux","x64","pulse-build"]'
+      shared-ref:
+        description: Ref of sourceblender/.github whose scripts/release.py runs (match the ref you call this workflow at)
+        type: string
+        default: main
+    outputs:
+      version:
+        value: ${{ jobs.publish.outputs.version }}
+      commit:
+        value: ${{ jobs.publish.outputs.commit }}
+      digests:
+        description: JSON object, image -> digest
+        value: ${{ jobs.publish.outputs.digests }}
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
+      commit: ${{ steps.publish.outputs.commit }}
+      digests: ${{ steps.publish.outputs.digests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sourceblender/.github
+          ref: ${{ inputs.shared-ref }}
+          path: .shared-release
+          persist-credentials: false
+      - id: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          IMAGES: ${{ inputs.images }}
+          SOURCE_TAG: ${{ inputs.source-tag }}
+        run: python3 .shared-release/scripts/release.py publish

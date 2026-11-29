@@ -1,0 +1,58 @@
+# Shared: the last job of every repo's Deploy version. One table, the same columns everywhere.
+# Fails if any running value differs from what was released, or health is not healthy.
+name: report-version
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      digests:
+        description: JSON object from resolve-version
+        type: string
+        default: '{}'
+      deploy-id:
+        type: string
+        default: ''
+      running:
+        description: JSON object, image or service -> the digest or commit it reports running
+        type: string
+        required: true
+      health:
+        type: string
+        required: true
+      runs-on:
+        description: JSON array of runner labels
+        type: string
+        default: '["self-hosted","linux","x64","pulse-build"]'
+      shared-ref:
+        description: Ref of sourceblender/.github whose scripts/release.py runs (match the ref you call this workflow at)
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sourceblender/.github
+          ref: ${{ inputs.shared-ref }}
+          path: .shared-release
+          persist-credentials: false
+      - env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          DIGESTS: ${{ inputs.digests }}
+          DEPLOY_ID: ${{ inputs.deploy-id }}
+          RUNNING: ${{ inputs.running }}
+          HEALTH: ${{ inputs.health }}
+        run: python3 .shared-release/scripts/release.py report
