@@ -12,6 +12,10 @@ on:
         description: Newline-separated image names under ghcr.io/sourceblender (one line per image the deploy uses)
         type: string
         required: true
+      source-tag:
+        description: Tag of the tagged commit's image; {commit} is replaced with the full commit (pulse-tools passes {commit})
+        type: string
+        default: 'sha-{commit}'
       runs-on:
         description: JSON array of runner labels
         type: string
@@ -53,4 +57,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           IMAGES: ${{ inputs.images }}
+          SOURCE_TAG: ${{ inputs.source-tag }}
         run: python3 .shared-release/scripts/release.py resolve

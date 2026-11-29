@@ -146,17 +146,22 @@ def publish(tag, images, source_tag):
     summary(f'### Published {tag}\n\nCommit `{commit}`\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()))
 
 
-def resolve(tag, images):
+def resolve(tag, images, source_tag='sha-{commit}'):
     version = parse_tag(tag)
     status, release = gh(f'releases/tags/{tag}')
     if status != 200 or release.get('draft') or release.get('prerelease'):
         raise Stop(f'{tag} is not a published release')
     commit = tag_commit(tag)
+    source = source_tag.replace('{commit}', commit)
     digests = {}
     for image in images:
-        digest, _, _ = manifest(image, version, registry_token(image, 'pull'))
+        token = registry_token(image, 'pull')
+        digest, _, _ = manifest(image, version, token)
         if digest is None:
             raise Stop(f'{image}:{version} does not exist; publish {tag} first')
+        built, _, _ = manifest(image, source, token)
+        if built != digest:
+            raise Stop(f'{image}:{version} is {digest} but the tagged commit\'s image {image}:{source} is {built}; refusing to deploy')
         digests[image] = digest
     output(version=version, commit=commit, digests=json.dumps(digests, separators=(',', ':')))
     summary(f'### Resolved {tag}\n\nCommit `{commit}`\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()))
@@ -165,8 +170,8 @@ def resolve(tag, images):
 def report(version, commit, digests, deploy_id, running, health):
     expected = json.loads(digests or '{}')
     actual = json.loads(running or '{}')
-    if not expected and not actual:
-        raise Stop('nothing to report: no released images and no running services')
+    if not actual:
+        raise Stop('nothing to report: the platform job reported no running image or service')
     if not deploy_id:
         raise Stop('no deploy id: the platform job must report its deployment')
     if not re.fullmatch(r'[0-9a-f]{40}', commit or ''):
@@ -175,7 +180,7 @@ def report(version, commit, digests, deploy_id, running, health):
     for name in sorted(set(expected) | set(actual)):
         want = expected.get(name, commit)
         got = actual.get(name, '')
-        ok = got == want or (got == commit and name not in expected)
+        ok = bool(got) and (got == want or got == commit)
         rows.append(f'| {version} | `{commit[:12]}` | {name} | `{want}` | `{got or "not reported"}` | {"yes" if ok else "NO"} | {deploy_id or "none"} | {health or "unknown"} |')
         if not ok:
             bad.append(name)
@@ -191,7 +196,7 @@ def main(argv):
     if cmd == 'publish':
         publish(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'resolve':
-        resolve(e('TAG', ''), images_arg(e('IMAGES', '')))
+        resolve(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'report':
         report(e('VERSION', ''), e('COMMIT', ''), e('DIGESTS', ''), e('DEPLOY_ID', ''), e('RUNNING', ''), e('HEALTH', ''))
     else:
