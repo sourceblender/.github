@@ -21,7 +21,10 @@ Contract and decisions: sourceblender/pulse#3646.
 The only per-repo code. It receives `version`, `commit` and `digests` from resolve, deploys
 through its platform (Coolify for Pulse, Tasks and tools; LiveKit for the worker), and outputs:
 
-- `deploy_id`: the platform's own deployment id;
+- `deploy_id`: the platform's own deployment id where it has one (a Coolify deployment uuid,
+  a LiveKit version id). Where the platform step has none (Tasks updates a Coolify service's
+  compose and restarts it), the GitHub Actions run id, prefixed `run:` so the two kinds can't
+  be mistaken for each other;
 - `running`: JSON, image or service → what is running, **read from the platform's own record**
   (the running container's image digest, Coolify's deployment record, LiveKit's version), never
   copied from the inputs. A readback that echoes its input can never fail, so it is not a check;
