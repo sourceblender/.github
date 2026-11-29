@@ -1,0 +1,124 @@
+import importlib.util, json, os, pathlib, tempfile, unittest
+spec = importlib.util.spec_from_file_location('release', pathlib.Path(__file__).parents[1] / 'scripts' / 'release.py')
+r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
+
+class Tags(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(r.parse_tag('v1.0.0'), 'v1.0.0')
+        self.assertEqual(r.parse_tag('book-meeting-v1.2.3'), 'v1.2.3')
+        for bad in ('1.0.0', 'v1.0', 'v01.0.0', 'v1.0.0-rc1', 'Book-v1.0.0', ''):
+            with self.assertRaises(r.Stop):
+                r.parse_tag(bad)
+
+class Report(unittest.TestCase):
+    def run_report(self, digests, running, health='healthy'):
+        with tempfile.NamedTemporaryFile('w+', delete=False) as fh:
+            os.environ['GITHUB_STEP_SUMMARY'] = fh.name
+        try:
+            r.report('v1.0.0', 'a' * 40, json.dumps(digests), 'dep1', json.dumps(running), health)
+        finally:
+            os.unlink(os.environ.pop('GITHUB_STEP_SUMMARY'))
+
+    def test_match_passes(self):
+        self.run_report({'img': 'sha256:1'}, {'img': 'sha256:1'})
+
+    def test_mismatch_fails(self):
+        with self.assertRaises(r.Stop):
+            self.run_report({'img': 'sha256:1'}, {'img': 'sha256:2'})
+
+    def test_missing_running_fails(self):
+        with self.assertRaises(r.Stop):
+            self.run_report({'img': 'sha256:1'}, {})
+
+    def test_unhealthy_fails(self):
+        with self.assertRaises(r.Stop):
+            self.run_report({'img': 'sha256:1'}, {'img': 'sha256:1'}, 'degraded')
+
+    def test_empty_report_fails(self):
+        with self.assertRaises(r.Stop):
+            self.run_report({}, {})
+
+    def test_missing_deploy_id_fails(self):
+        with self.assertRaises(r.Stop):
+            r.report('v1.0.0', 'a' * 40, json.dumps({'img': 'sha256:1'}), '', json.dumps({'img': 'sha256:1'}), 'healthy')
+
+    def test_observed_commit_matches_image(self):
+        self.run_report({'pulse-app': 'sha256:1'}, {'pulse-app': 'a' * 40})
+        with self.assertRaises(r.Stop):
+            self.run_report({'pulse-app': 'sha256:1'}, {'pulse-app': 'b' * 40})
+
+    def test_empty_running_fails(self):
+        with self.assertRaises(r.Stop):
+            self.run_report({'img': 'sha256:1'}, {})
+
+    def test_commit_only_service(self):
+        self.run_report({}, {'worker': 'a' * 40})
+        with self.assertRaises(r.Stop):
+            self.run_report({}, {'worker': 'b' * 40})
+
+class Images(unittest.TestCase):
+    def test_images(self):
+        self.assertEqual(r.images_arg('a\n b \n\n'), ['a', 'b'])
+        for bad in ('', 'Bad/Name', '../x'):
+            with self.assertRaises(r.Stop):
+                r.images_arg(bad)
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class Publish(unittest.TestCase):
+    def setUp(self):
+        self.saved = (r.gh, r.tag_commit, r.registry_token, r.manifest, r.http, r.output, r.summary)
+        r.tag_commit = lambda tag: 'a' * 40
+        r.registry_token = lambda image, scope: 't'
+        r.manifest = lambda image, ref, token: ('sha256:1', 'application/vnd.oci.image.manifest.v1+json', b'{}')
+        r.output = lambda **kw: None
+        r.summary = lambda text: None
+        os.environ.update(GITHUB_TOKEN='x', GITHUB_REPOSITORY='o/r')
+
+    def tearDown(self):
+        (r.gh, r.tag_commit, r.registry_token, r.manifest, r.http, r.output, r.summary) = self.saved
+
+    def test_release_lookup_error_fails(self):
+        for code in (403, 500):
+            r.gh = lambda path, code=code: (code, None)
+            with self.assertRaises(r.Stop):
+                r.publish('v1.0.0', ['img'], 'sha-{commit}')
+
+    def test_existing_draft_fails(self):
+        r.gh = lambda path: (200, {'draft': True, 'prerelease': False})
+        with self.assertRaises(r.Stop):
+            r.publish('v1.0.0', ['img'], 'sha-{commit}')
+
+    def test_existing_published_passes(self):
+        r.gh = lambda path: (200, {'draft': False, 'prerelease': False})
+        r.publish('v1.0.0', ['img'], 'sha-{commit}')
+
+
+class Resolve(unittest.TestCase):
+    def setUp(self):
+        self.saved = (r.gh, r.tag_commit, r.registry_token, r.manifest, r.output, r.summary)
+        r.gh = lambda path: (200, {'draft': False, 'prerelease': False})
+        r.tag_commit = lambda tag: 'a' * 40
+        r.registry_token = lambda image, scope: 't'
+        r.output = lambda **kw: None
+        r.summary = lambda text: None
+
+    def tearDown(self):
+        (r.gh, r.tag_commit, r.registry_token, r.manifest, r.output, r.summary) = self.saved
+
+    def test_alias_matches_commit_image(self):
+        r.manifest = lambda image, ref, token: ('sha256:1', 'x', b'')
+        r.resolve('v1.0.0', ['img'])
+
+    def test_wrong_alias_fails(self):
+        r.manifest = lambda image, ref, token: ('sha256:2' if ref == 'v1.0.0' else 'sha256:1', 'x', b'')
+        with self.assertRaises(r.Stop):
+            r.resolve('v1.0.0', ['img'])
+
+    def test_source_tag_used(self):
+        seen = []
+        r.manifest = lambda image, ref, token: (seen.append(ref) or 'sha256:1', 'x', b'')
+        r.resolve('book-meeting-v1.0.0', ['tool-book-meeting'], '{commit}')
+        self.assertIn('a' * 40, seen)

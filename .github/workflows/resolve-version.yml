@@ -1,0 +1,61 @@
+# Shared: the first job of every repo's Deploy version. A published release -> commit and digests.
+name: resolve-version
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The published release to deploy
+        type: string
+        required: true
+      images:
+        description: Newline-separated image names under ghcr.io/sourceblender (one line per image the deploy uses)
+        type: string
+        required: true
+      source-tag:
+        description: Tag of the tagged commit's image; {commit} is replaced with the full commit (pulse-tools passes {commit})
+        type: string
+        default: 'sha-{commit}'
+      runs-on:
+        description: JSON array of runner labels
+        type: string
+        default: '["self-hosted","linux","x64","pulse-build"]'
+      shared-ref:
+        description: Ref of sourceblender/.github whose scripts/release.py runs (match the ref you call this workflow at)
+        type: string
+        default: main
+    outputs:
+      version:
+        value: ${{ jobs.resolve.outputs.version }}
+      commit:
+        value: ${{ jobs.resolve.outputs.commit }}
+      digests:
+        description: JSON object, image -> digest
+        value: ${{ jobs.resolve.outputs.digests }}
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  resolve:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      commit: ${{ steps.resolve.outputs.commit }}
+      digests: ${{ steps.resolve.outputs.digests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sourceblender/.github
+          ref: ${{ inputs.shared-ref }}
+          path: .shared-release
+          persist-credentials: false
+      - id: resolve
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          IMAGES: ${{ inputs.images }}
+          SOURCE_TAG: ${{ inputs.source-tag }}
+        run: python3 .shared-release/scripts/release.py resolve
