@@ -21,6 +21,13 @@ on:
       build-args:
         type: string
         default: ''
+      timeout-minutes:
+        type: number
+        default: 30
+      zstd:
+        description: Use OCI images with zstd level 3 for large build layers
+        type: boolean
+        default: false
       runs-on:
         description: JSON array of runner labels
         type: string
@@ -37,7 +44,7 @@ permissions:
 jobs:
   build:
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -60,7 +67,7 @@ jobs:
           target: ${{ inputs.target }}
           build-args: ${{ inputs.build-args }}
           provenance: false
-          push: true
+          outputs: ${{ inputs.zstd && 'type=image,push=true,compression=zstd,compression-level=3,oci-mediatypes=true' || 'type=image,push=true' }}
           tags: |
             ghcr.io/sourceblender/${{ inputs.image }}:sha-${{ github.sha }}
             ${{ github.ref == 'refs/heads/main' && format('ghcr.io/sourceblender/{0}:latest', inputs.image) || '' }}
