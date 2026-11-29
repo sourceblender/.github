@@ -63,6 +63,50 @@ class Images(unittest.TestCase):
             with self.assertRaises(r.Stop):
                 r.images_arg(bad)
 
+
+class SourceOnlyWiring(unittest.TestCase):
+    """The flag reaches release.py from the CLI env and from the workflow input."""
+
+    def setUp(self):
+        self.saved = r.resolve
+        self.calls = []
+        r.resolve = lambda tag, images, source_tag='sha-{commit}': self.calls.append((tag, images))
+
+    def tearDown(self):
+        r.resolve = self.saved
+
+    def run_main(self, **envs):
+        saved = {k: os.environ.get(k) for k in ('TAG', 'IMAGES', 'SOURCE_ONLY')}
+        os.environ.update({'TAG': 'v1.0.0', 'IMAGES': '', 'SOURCE_ONLY': '', **envs})
+        try:
+            r.main(['release.py', 'resolve'])
+        finally:
+            for k, val in saved.items():
+                if val is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = val
+
+    def test_cli_source_only_true_resolves_with_no_images(self):
+        self.run_main(SOURCE_ONLY='true')
+        self.assertEqual(self.calls, [('v1.0.0', [])])
+
+    def test_cli_without_source_only_refuses_no_images(self):
+        with self.assertRaises(r.Stop):
+            self.run_main()
+        self.assertEqual(self.calls, [])
+
+    def test_cli_source_only_with_images_refused(self):
+        with self.assertRaises(r.Stop):
+            self.run_main(SOURCE_ONLY='true', IMAGES='img')
+
+    def test_workflow_passes_the_input_to_the_script(self):
+        text = (pathlib.Path(__file__).resolve().parents[1] / '.github/workflows/resolve-version.yml').read_text()
+        self.assertIn('      source-only:\n', text)
+        self.assertIn('type: boolean\n        default: false', text)
+        self.assertIn('SOURCE_ONLY: ${{ inputs.source-only }}', text)
+
+
 if __name__ == '__main__':
     unittest.main()
 
