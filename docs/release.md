@@ -38,5 +38,9 @@ health is not `healthy`.
 
 - Publish, resolve and report are `uses:` of these shared workflows in every repo, never copies.
 - A version name is never moved to a different digest; cut a new version instead.
+- A platform that builds from source (the LiveKit worker) calls resolve with `source-only: true`
+  and no `images`: resolve still requires the published Release and its commit, and reads no
+  image. Without `source-only`, an empty image list is refused, so forgetting `images` cannot
+  turn a release source-only.
 - Callers pin `@main` (and `shared-ref: main`) until these workflows have their own version;
   then both pin that version.
