@@ -84,12 +84,12 @@ def manifest(image, ref, token):
     return digest, header.get('content-type'), body
 
 
-def images_arg(raw):
+def images_arg(raw, allow_none=False):
     images = [line.strip() for line in raw.splitlines() if line.strip()]
     for image in images:
         if not re.fullmatch(r'[a-z0-9][a-z0-9._-]*', image):
             raise Stop(f'bad image name {image!r}')
-    if not images:
+    if not images and not allow_none:
         raise Stop('no images given')
     return images
 
@@ -164,7 +164,8 @@ def resolve(tag, images, source_tag='sha-{commit}'):
             raise Stop(f'{image}:{version} is {digest} but the tagged commit\'s image {image}:{source} is {built}; refusing to deploy')
         digests[image] = digest
     output(version=version, commit=commit, digests=json.dumps(digests, separators=(',', ':')))
-    summary(f'### Resolved {tag}\n\nCommit `{commit}`\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()))
+    body = '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()) or 'Source-only release: no image; the platform deploys this commit.'
+    summary(f'### Resolved {tag}\n\nCommit `{commit}`\n\n' + body)
 
 
 def report(version, commit, digests, deploy_id, running, health):
@@ -196,7 +197,7 @@ def main(argv):
     if cmd == 'publish':
         publish(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'resolve':
-        resolve(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
+        resolve(e('TAG', ''), images_arg(e('IMAGES', ''), allow_none=True), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'report':
         report(e('VERSION', ''), e('COMMIT', ''), e('DIGESTS', ''), e('DEPLOY_ID', ''), e('RUNNING', ''), e('HEALTH', ''))
     else:

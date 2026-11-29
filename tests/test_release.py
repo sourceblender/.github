@@ -122,3 +122,21 @@ class Resolve(unittest.TestCase):
         r.manifest = lambda image, ref, token: (seen.append(ref) or 'sha256:1', 'x', b'')
         r.resolve('book-meeting-v1.0.0', ['tool-book-meeting'], '{commit}')
         self.assertIn('a' * 40, seen)
+
+    def test_source_only_release_resolves_the_commit(self):
+        seen = {}
+        r.output = lambda **kw: seen.update(kw)
+        r.manifest = lambda image, ref, token: self.fail('a source-only release reads no image')
+        r.resolve('v1.0.0', [])
+        self.assertEqual(seen['commit'], 'a' * 40)
+        self.assertEqual(seen['digests'], '{}')
+
+    def test_source_only_still_needs_a_published_release(self):
+        r.gh = lambda path: (200, {'draft': True, 'prerelease': False})
+        with self.assertRaises(r.Stop):
+            r.resolve('v1.0.0', [])
+
+    def test_resolve_accepts_no_images_publish_does_not(self):
+        self.assertEqual(r.images_arg('', allow_none=True), [])
+        with self.assertRaises(r.Stop):
+            r.images_arg('')

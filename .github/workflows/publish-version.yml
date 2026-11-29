@@ -22,9 +22,9 @@ on:
         type: string
         default: '["self-hosted","linux","x64","pulse-build"]'
       shared-ref:
-        description: Ref of sourceblender/.github whose scripts/release.py runs (match the ref you call this workflow at)
+        description: The full 40-character sourceblender/.github commit whose scripts/release.py runs; the same commit this workflow is called at
         type: string
-        default: main
+        required: true
     outputs:
       version:
         value: ${{ jobs.publish.outputs.version }}
@@ -47,6 +47,11 @@ jobs:
       commit: ${{ steps.publish.outputs.commit }}
       digests: ${{ steps.publish.outputs.digests }}
     steps:
+      - name: Refuse a shared-ref that is not a full commit
+        env:
+          SHARED_REF: ${{ inputs.shared-ref }}
+        run: |
+          [[ "$SHARED_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::shared-ref must be a full 40-character commit, got '$SHARED_REF'"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: sourceblender/.github
