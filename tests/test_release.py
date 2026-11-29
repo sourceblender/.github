@@ -34,6 +34,14 @@ class Report(unittest.TestCase):
         with self.assertRaises(r.Stop):
             self.run_report({'img': 'sha256:1'}, {'img': 'sha256:1'}, 'degraded')
 
+    def test_empty_report_fails(self):
+        with self.assertRaises(r.Stop):
+            self.run_report({}, {})
+
+    def test_missing_deploy_id_fails(self):
+        with self.assertRaises(r.Stop):
+            r.report('v1.0.0', 'a' * 40, json.dumps({'img': 'sha256:1'}), '', json.dumps({'img': 'sha256:1'}), 'healthy')
+
     def test_commit_only_service(self):
         self.run_report({}, {'worker': 'a' * 40})
         with self.assertRaises(r.Stop):
@@ -48,3 +56,32 @@ class Images(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Publish(unittest.TestCase):
+    def setUp(self):
+        self.saved = (r.gh, r.tag_commit, r.registry_token, r.manifest, r.http, r.output, r.summary)
+        r.tag_commit = lambda tag: 'a' * 40
+        r.registry_token = lambda image, scope: 't'
+        r.manifest = lambda image, ref, token: ('sha256:1', 'application/vnd.oci.image.manifest.v1+json', b'{}')
+        r.output = lambda **kw: None
+        r.summary = lambda text: None
+        os.environ.update(GITHUB_TOKEN='x', GITHUB_REPOSITORY='o/r')
+
+    def tearDown(self):
+        (r.gh, r.tag_commit, r.registry_token, r.manifest, r.http, r.output, r.summary) = self.saved
+
+    def test_release_lookup_error_fails(self):
+        for code in (403, 500):
+            r.gh = lambda path, code=code: (code, None)
+            with self.assertRaises(r.Stop):
+                r.publish('v1.0.0', ['img'], 'sha-{commit}')
+
+    def test_existing_draft_fails(self):
+        r.gh = lambda path: (200, {'draft': True, 'prerelease': False})
+        with self.assertRaises(r.Stop):
+            r.publish('v1.0.0', ['img'], 'sha-{commit}')
+
+    def test_existing_published_passes(self):
+        r.gh = lambda path: (200, {'draft': False, 'prerelease': False})
+        r.publish('v1.0.0', ['img'], 'sha-{commit}')

@@ -129,7 +129,9 @@ def publish(tag, images, source_tag):
         if after != digest:
             raise Stop(f'{image}:{version} resolves to {after}, expected {digest}')
         digests[image] = digest
-    status, _ = gh(f'releases/tags/{tag}')
+    status, release = gh(f'releases/tags/{tag}')
+    if status not in (200, 404):
+        raise Stop(f'release {tag} lookup failed ({status})')
     if status == 404:
         notes = f'Commit: {commit}\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items())
         req_status, _, _ = http(f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{env('GITHUB_REPOSITORY')}/releases",
@@ -137,6 +139,9 @@ def publish(tag, images, source_tag):
                                 'POST', json.dumps({'tag_name': tag, 'name': tag, 'body': notes}).encode())
         if req_status != 201:
             raise Stop(f'release {tag} could not be created ({req_status})')
+        status, release = gh(f'releases/tags/{tag}')
+    if status != 200 or not release or release.get('draft') or release.get('prerelease'):
+        raise Stop(f'release {tag} is not published (draft or prerelease, or unreadable: {status})')
     output(version=version, commit=commit, digests=json.dumps(digests, separators=(',', ':')))
     summary(f'### Published {tag}\n\nCommit `{commit}`\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()))
 
@@ -160,6 +165,12 @@ def resolve(tag, images):
 def report(version, commit, digests, deploy_id, running, health):
     expected = json.loads(digests or '{}')
     actual = json.loads(running or '{}')
+    if not expected and not actual:
+        raise Stop('nothing to report: no released images and no running services')
+    if not deploy_id:
+        raise Stop('no deploy id: the platform job must report its deployment')
+    if not re.fullmatch(r'[0-9a-f]{40}', commit or ''):
+        raise Stop('commit must be a full 40-character commit')
     rows, bad = [], []
     for name in sorted(set(expected) | set(actual)):
         want = expected.get(name, commit)
