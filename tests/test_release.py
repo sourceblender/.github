@@ -107,6 +107,51 @@ class SourceOnlyWiring(unittest.TestCase):
         self.assertIn('SOURCE_ONLY: ${{ inputs.source-only }}', text)
 
 
+class PublishSourceOnlyWiring(unittest.TestCase):
+    """publish takes the same explicit flag as resolve, from the CLI env and the workflow input."""
+
+    def setUp(self):
+        self.saved = r.publish
+        self.calls = []
+        r.publish = lambda tag, images, source_tag: self.calls.append((tag, images))
+
+    def tearDown(self):
+        r.publish = self.saved
+
+    def run_main(self, **envs):
+        saved = {k: os.environ.get(k) for k in ('TAG', 'IMAGES', 'SOURCE_ONLY')}
+        os.environ.update({'TAG': 'v1.0.0', 'IMAGES': '', 'SOURCE_ONLY': '', **envs})
+        try:
+            r.main(['release.py', 'publish'])
+        finally:
+            for k, val in saved.items():
+                if val is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = val
+
+    def test_cli_source_only_true_publishes_with_no_images(self):
+        self.run_main(SOURCE_ONLY='true')
+        self.assertEqual(self.calls, [('v1.0.0', [])])
+
+    def test_cli_without_source_only_still_refuses_no_images(self):
+        with self.assertRaises(r.Stop):
+            self.run_main()
+        self.assertEqual(self.calls, [])
+
+    def test_cli_source_only_with_images_refused(self):
+        with self.assertRaises(r.Stop):
+            self.run_main(SOURCE_ONLY='true', IMAGES='img')
+        self.assertEqual(self.calls, [])
+
+    def test_workflow_passes_the_input_to_the_script(self):
+        text = (pathlib.Path(__file__).resolve().parents[1] / '.github/workflows/publish-version.yml').read_text()
+        self.assertIn('      source-only:\n', text)
+        self.assertIn('type: boolean\n        default: false', text)
+        self.assertIn('SOURCE_ONLY: ${{ inputs.source-only }}', text)
+        self.assertNotIn('required: true\n      source-only', text)
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -138,6 +183,21 @@ class Publish(unittest.TestCase):
     def test_existing_published_passes(self):
         r.gh = lambda path: (200, {'draft': False, 'prerelease': False})
         r.publish('v1.0.0', ['img'], 'sha-{commit}')
+
+    def test_source_only_publishes_the_release_and_reads_no_image(self):
+        lookups = iter([(404, None), (200, {'draft': False, 'prerelease': False})])
+        r.gh = lambda path: next(lookups)
+        r.registry_token = lambda image, scope: self.fail('a source-only release asks the registry for nothing')
+        r.manifest = lambda image, ref, token: self.fail('a source-only release reads no image')
+        posted, seen = [], {}
+        r.http = lambda url, headers, method='GET', body=None: (posted.append(json.loads(body)) or 201, None, b'')
+        r.output = lambda **kw: seen.update(kw)
+        r.publish('v1.0.0', [], 'sha-{commit}')
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0]['tag_name'], 'v1.0.0')
+        self.assertIn('a' * 40, posted[0]['body'])
+        self.assertIn(r.SOURCE_ONLY_NOTE, posted[0]['body'])
+        self.assertEqual(seen['digests'], '{}')
 
 
 class Resolve(unittest.TestCase):
