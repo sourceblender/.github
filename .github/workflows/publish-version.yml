@@ -1,4 +1,5 @@
 # Shared: give a commit's existing images their version name and publish the GitHub Release.
+# With source-only: true (a platform that builds from the commit) it publishes the Release only.
 # Called on push of a version tag (vX.Y.Z, or <service>-vX.Y.Z in pulse-tools). See docs/release.md.
 name: publish-version
 
@@ -10,9 +11,13 @@ on:
         type: string
         required: true
       images:
-        description: Newline-separated image names under ghcr.io/sourceblender
+        description: Newline-separated image names under ghcr.io/sourceblender. Leave empty only with source-only
         type: string
-        required: true
+        default: ''
+      source-only:
+        description: true for a platform that builds from the commit (the LiveKit worker) - only the Release is published and no image is read or written; images must then be empty
+        type: boolean
+        default: false
       source-tag:
         description: Tag of the commit's image; {commit} is replaced with the full commit
         type: string
@@ -58,5 +63,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           IMAGES: ${{ inputs.images }}
+          SOURCE_ONLY: ${{ inputs.source-only }}
           SOURCE_TAG: ${{ inputs.source-tag }}
         run: python3 .shared-release/scripts/release.py publish
