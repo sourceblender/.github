@@ -44,3 +44,33 @@ health is not `healthy`.
   turn a release source-only.
 - Callers pin `@main` (and `shared-ref: main`) until these workflows have their own version;
   then both pin that version.
+
+## Concurrent immutable builds and portable caching
+
+`build-image.yml` keeps its existing defaults for callers: the Docker driver, local
+builder cache, and `latest` on main. Repositories can opt into:
+
+- `cache: true`: use the `docker-container` Buildx driver and import/export GitHub
+  Actions layer cache with `scope` set to the image name. Each image has its own
+  cache within the caller repository. This works on fresh hosted runners as well
+  as compatible self-hosted runners; keep Buildx/BuildKit current on self-hosted
+  hosts. No registry credentials are stored in the cache.
+- `publish-latest: false`: push only `sha-<commit>`. This allows concurrent builds
+  without a slower older run moving `latest` backwards. Pass the workflow's
+  `digest` output to the platform deployment job, with the source commit, rather
+  than resolving `latest` later.
+- `runs-on: '"ubuntu-24.04"'`: use a GitHub-hosted Linux builder. The existing
+  runner-label array/object inputs remain supported. Compare queue time and
+  Docker build summaries before choosing runner capacity.
+
+The portable layer cache does not export `RUN --mount=type=cache` contents. A
+Dockerfile may still use these mounts on persistent builders, but a fresh runner
+can have a warm layer cache and cold Go compiler/module mounts. If profiling
+shows that matters, change the Dockerfile's dependency/build layers or provide a
+persistent builder; do not introduce another cache transport by default.
+
+Version publication must have one automatic owner. A repository orchestrating
+publication with `needs` after successful commit-image builds should not also
+publish independently on tag push. Keep manual dispatch for recovery. Existing
+repositories using a tag-triggered publication workflow can keep that model when
+they ensure the commit's images already exist before creating the tag.
