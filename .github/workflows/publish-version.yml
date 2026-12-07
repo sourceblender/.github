@@ -22,6 +22,10 @@ on:
         description: Tag of the commit's image; {commit} is replaced with the full commit
         type: string
         default: 'sha-{commit}'
+      expected-digests:
+        description: Optional complete image-to-digest map; freeze and verify all source manifests before writing any version alias
+        type: string
+        default: ''
       runs-on:
         description: JSON array of runner labels
         type: string
@@ -65,4 +69,5 @@ jobs:
           IMAGES: ${{ inputs.images }}
           SOURCE_ONLY: ${{ inputs.source-only }}
           SOURCE_TAG: ${{ inputs.source-tag }}
+          EXPECTED_DIGESTS: ${{ inputs.expected-digests }}
         run: python3 .shared-release/scripts/release.py publish
