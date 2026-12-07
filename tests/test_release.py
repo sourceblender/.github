@@ -113,7 +113,7 @@ class PublishSourceOnlyWiring(unittest.TestCase):
     def setUp(self):
         self.saved = r.publish
         self.calls = []
-        r.publish = lambda tag, images, source_tag: self.calls.append((tag, images))
+        r.publish = lambda tag, images, source_tag, expected_digests="": self.calls.append((tag, images))
 
     def tearDown(self):
         r.publish = self.saved
@@ -255,3 +255,49 @@ class Resolve(unittest.TestCase):
         self.assertFalse(r.source_only_arg(''))
         with self.assertRaises(r.Stop):
             r.source_only_arg('yes')
+
+
+class QualifiedPublish(unittest.TestCase):
+    setUp = Publish.setUp
+    tearDown = Publish.tearDown
+
+    def test_a_mismatch_on_the_last_image_writes_no_alias(self):
+        expected = {"one": "sha256:"+"a"*64, "two": "sha256:"+"b"*64}
+        r.manifest = lambda image, ref, token: (None, "x", b"") if ref == "v1.0.0" else ("sha256:"+"a"*64, "x", b"verified")
+        r.http = lambda *a, **kw: self.fail("no write is allowed before every qualified digest matches")
+        with self.assertRaisesRegex(r.Stop, "qualified digest"):
+            r.publish("v1.0.0", ["one", "two"], "sha-{commit}", json.dumps(expected))
+
+    def test_invalid_expected_sets_fail_before_registry_access(self):
+        r.registry_token = lambda *a: self.fail("invalid qualification must not access the registry")
+        for raw in ("null", "[]", "bad", "{}", '{"one":"latest"}', json.dumps({"foreign":"sha256:"+"a"*64})):
+            with self.subTest(raw=raw), self.assertRaises(r.Stop):
+                r.publish("v1.0.0", ["one"], "sha-{commit}", raw)
+
+    def test_publication_uses_frozen_qualified_bytes_if_source_moves(self):
+        expected = {"one": "sha256:"+"a"*64, "two": "sha256:"+"b"*64}
+        written, reads = {}, {}
+        def manifest(image, ref, token):
+            if ref == "v1.0.0":
+                return (expected[image] if image in written else None, "x", b"")
+            reads[image] = reads.get(image, 0)+1
+            # A second source read would get a different manifest and must not be used.
+            return (expected[image] if reads[image] == 1 else "sha256:"+"c"*64, "x", image.encode())
+        def put(url, headers, method, body):
+            self.assertEqual(reads, {"one":1, "two":1})
+            image = url.split("/manifests/")[0].rsplit("/",1)[1]
+            written[image] = body
+            return 201, None, b""
+        r.manifest, r.http = manifest, put
+        r.gh = lambda _: (200, {"draft":False, "prerelease":False})
+        r.publish("v1.0.0", ["one", "two"], "sha-{commit}", json.dumps(expected))
+        self.assertEqual(written, {"one":b"one", "two":b"two"})
+
+    def test_cli_passes_expected_digests(self):
+        from unittest.mock import patch
+        expected = json.dumps({"one":"sha256:"+"a"*64})
+        with patch.object(r, "publish") as publish, patch.dict(os.environ, {
+            "TAG":"v1.0.0", "IMAGES":"one", "SOURCE_ONLY":"", "EXPECTED_DIGESTS":expected
+        }):
+            r.main(["release.py", "publish"])
+            self.assertEqual(publish.call_args.args[3], expected)

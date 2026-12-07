@@ -74,3 +74,12 @@ publication with `needs` after successful commit-image builds should not also
 publish independently on tag push. Keep manual dispatch for recovery. Existing
 repositories using a tag-triggered publication workflow can keep that model when
 they ensure the commit's images already exist before creating the tag.
+
+### Publishing an exact qualified image set
+
+Call `publish-version.yml` with `expected-digests` (JSON image name to SHA-256)
+when publication must match an environment qualification receipt. The complete
+image set is required. The publisher checks every source manifest and existing
+version alias before writing any alias, then copies the frozen verified manifest
+bytes. A changed source tag, missing component or digest mismatch fails before
+publication. Existing callers omitting the input keep their current interface.

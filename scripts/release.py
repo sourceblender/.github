@@ -119,18 +119,34 @@ def summary(text):
     print(text)
 
 
-def publish(tag, images, source_tag):
+def publish(tag, images, source_tag, expected_digests=""):
     version, commit = parse_tag(tag), tag_commit(tag)
     source = source_tag.replace('{commit}', commit)
-    digests = {}
+    expected = None
+    if expected_digests:
+        try:
+            expected = json.loads(expected_digests)
+        except (TypeError, ValueError):
+            raise Stop('expected digests must be a complete image-to-SHA256 map')
+        if not isinstance(expected, dict) or set(expected) != set(images) or any(
+                not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest)
+                for digest in expected.values()):
+            raise Stop('expected digests must be a complete image-to-SHA256 map')
+    digests, plans = {}, []
     for image in images:
         token = registry_token(image, 'pull,push')
         digest, ctype, body = manifest(image, source, token)
         if digest is None:
             raise Stop(f'{image}:{source} does not exist; build it before publishing {tag}')
+        if expected is not None and digest != expected[image]:
+            raise Stop(f'{image}: source manifest differs from the qualified digest; refusing publication')
         existing, _, _ = manifest(image, version, token)
         if existing not in (None, digest):
             raise Stop(f'{image}:{version} already names {existing}, not {digest}; choose a new version')
+        plans.append((image, token, digest, ctype, body, existing))
+    # Freeze every verified source manifest before writing any version alias.
+    # A moving source tag cannot swap the bytes after qualification/preflight.
+    for image, token, digest, ctype, body, existing in plans:
         if existing is None:
             status, _, _ = http(f'https://ghcr.io/v2/{OWNER}/{image}/manifests/{version}',
                                 {'Authorization': 'Bearer ' + token, 'Content-Type': ctype}, 'PUT', body)
@@ -206,7 +222,7 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     e = os.environ.get
     if cmd == 'publish':
-        publish(e('TAG', ''), images_arg(e('IMAGES', ''), source_only_arg(e('SOURCE_ONLY', ''))), e('SOURCE_TAG', 'sha-{commit}'))
+        publish(e('TAG', ''), images_arg(e('IMAGES', ''), source_only_arg(e('SOURCE_ONLY', ''))), e('SOURCE_TAG', 'sha-{commit}'), e('EXPECTED_DIGESTS', ''))
     elif cmd == 'resolve':
         resolve(e('TAG', ''), images_arg(e('IMAGES', ''), source_only_arg(e('SOURCE_ONLY', ''))), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'report':
