@@ -20,6 +20,9 @@ ACCEPT = ', '.join([
 ])
 
 
+SOURCE_ONLY_NOTE = 'Source-only release: no image; the platform deploys this commit.'
+
+
 class Stop(Exception):
     pass
 
@@ -84,14 +87,22 @@ def manifest(image, ref, token):
     return digest, header.get('content-type'), body
 
 
-def images_arg(raw):
+def images_arg(raw, source_only=False):
     images = [line.strip() for line in raw.splitlines() if line.strip()]
     for image in images:
         if not re.fullmatch(r'[a-z0-9][a-z0-9._-]*', image):
             raise Stop(f'bad image name {image!r}')
-    if not images:
+    if source_only and images:
+        raise Stop('a source-only release names no images')
+    if not images and not source_only:
         raise Stop('no images given')
     return images
+
+
+def source_only_arg(raw):
+    if raw not in ('', 'true', 'false'):
+        raise Stop(f'source-only must be true or false, got {raw!r}')
+    return raw == 'true'
 
 
 def output(**values):
@@ -108,18 +119,34 @@ def summary(text):
     print(text)
 
 
-def publish(tag, images, source_tag):
+def publish(tag, images, source_tag, expected_digests=""):
     version, commit = parse_tag(tag), tag_commit(tag)
     source = source_tag.replace('{commit}', commit)
-    digests = {}
+    expected = None
+    if expected_digests:
+        try:
+            expected = json.loads(expected_digests)
+        except (TypeError, ValueError):
+            raise Stop('expected digests must be a complete image-to-SHA256 map')
+        if not isinstance(expected, dict) or set(expected) != set(images) or any(
+                not isinstance(digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest)
+                for digest in expected.values()):
+            raise Stop('expected digests must be a complete image-to-SHA256 map')
+    digests, plans = {}, []
     for image in images:
         token = registry_token(image, 'pull,push')
         digest, ctype, body = manifest(image, source, token)
         if digest is None:
             raise Stop(f'{image}:{source} does not exist; build it before publishing {tag}')
+        if expected is not None and digest != expected[image]:
+            raise Stop(f'{image}: source manifest differs from the qualified digest; refusing publication')
         existing, _, _ = manifest(image, version, token)
         if existing not in (None, digest):
             raise Stop(f'{image}:{version} already names {existing}, not {digest}; choose a new version')
+        plans.append((image, token, digest, ctype, body, existing))
+    # Freeze every verified source manifest before writing any version alias.
+    # A moving source tag cannot swap the bytes after qualification/preflight.
+    for image, token, digest, ctype, body, existing in plans:
         if existing is None:
             status, _, _ = http(f'https://ghcr.io/v2/{OWNER}/{image}/manifests/{version}',
                                 {'Authorization': 'Bearer ' + token, 'Content-Type': ctype}, 'PUT', body)
@@ -133,7 +160,7 @@ def publish(tag, images, source_tag):
     if status not in (200, 404):
         raise Stop(f'release {tag} lookup failed ({status})')
     if status == 404:
-        notes = f'Commit: {commit}\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items())
+        notes = f'Commit: {commit}\n\n' + ('\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()) or SOURCE_ONLY_NOTE)
         req_status, _, _ = http(f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{env('GITHUB_REPOSITORY')}/releases",
                                 {'Authorization': 'Bearer ' + env('GITHUB_TOKEN'), 'Accept': 'application/vnd.github+json'},
                                 'POST', json.dumps({'tag_name': tag, 'name': tag, 'body': notes}).encode())
@@ -143,7 +170,7 @@ def publish(tag, images, source_tag):
     if status != 200 or not release or release.get('draft') or release.get('prerelease'):
         raise Stop(f'release {tag} is not published (draft or prerelease, or unreadable: {status})')
     output(version=version, commit=commit, digests=json.dumps(digests, separators=(',', ':')))
-    summary(f'### Published {tag}\n\nCommit `{commit}`\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()))
+    summary(f'### Published {tag}\n\nCommit `{commit}`\n\n' + ('\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()) or SOURCE_ONLY_NOTE))
 
 
 def resolve(tag, images, source_tag='sha-{commit}'):
@@ -164,7 +191,8 @@ def resolve(tag, images, source_tag='sha-{commit}'):
             raise Stop(f'{image}:{version} is {digest} but the tagged commit\'s image {image}:{source} is {built}; refusing to deploy')
         digests[image] = digest
     output(version=version, commit=commit, digests=json.dumps(digests, separators=(',', ':')))
-    summary(f'### Resolved {tag}\n\nCommit `{commit}`\n\n' + '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()))
+    body = '\n'.join(f'- `{i}:{version}` → `{d}`' for i, d in digests.items()) or SOURCE_ONLY_NOTE
+    summary(f'### Resolved {tag}\n\nCommit `{commit}`\n\n' + body)
 
 
 def report(version, commit, digests, deploy_id, running, health):
@@ -194,9 +222,9 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     e = os.environ.get
     if cmd == 'publish':
-        publish(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
+        publish(e('TAG', ''), images_arg(e('IMAGES', ''), source_only_arg(e('SOURCE_ONLY', ''))), e('SOURCE_TAG', 'sha-{commit}'), e('EXPECTED_DIGESTS', ''))
     elif cmd == 'resolve':
-        resolve(e('TAG', ''), images_arg(e('IMAGES', '')), e('SOURCE_TAG', 'sha-{commit}'))
+        resolve(e('TAG', ''), images_arg(e('IMAGES', ''), source_only_arg(e('SOURCE_ONLY', ''))), e('SOURCE_TAG', 'sha-{commit}'))
     elif cmd == 'report':
         report(e('VERSION', ''), e('COMMIT', ''), e('DIGESTS', ''), e('DEPLOY_ID', ''), e('RUNNING', ''), e('HEALTH', ''))
     else:

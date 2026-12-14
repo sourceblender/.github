@@ -9,9 +9,13 @@ on:
         type: string
         required: true
       images:
-        description: Newline-separated image names under ghcr.io/sourceblender (one line per image the deploy uses)
+        description: Newline-separated image names under ghcr.io/sourceblender (one line per image the deploy uses). Leave empty only with source-only
         type: string
-        required: true
+        default: ''
+      source-only:
+        description: true for a platform that builds from the commit (the LiveKit worker) - the release and its commit are checked and no image is read; images must then be empty
+        type: boolean
+        default: false
       source-tag:
         description: Tag of the tagged commit's image; {commit} is replaced with the full commit (pulse-tools passes {commit})
         type: string
@@ -57,5 +61,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           IMAGES: ${{ inputs.images }}
+          SOURCE_ONLY: ${{ inputs.source-only }}
           SOURCE_TAG: ${{ inputs.source-tag }}
         run: python3 .shared-release/scripts/release.py resolve
