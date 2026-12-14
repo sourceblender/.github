@@ -1,0 +1,26 @@
+name: Runner budget
+description: Compute a per-job worker ceiling and summarize available capacity
+inputs:
+  slots:
+    description: Concurrent jobs sharing this host (runner service setting takes precedence)
+    default: '1'
+  maximum:
+    description: Job worker ceiling
+    default: '4'
+  gib-per-worker:
+    description: Memory allowance per worker in GiB
+    default: '4'
+outputs:
+  workers:
+    description: Positive integer worker count
+    value: ${{ steps.size.outputs.workers }}
+runs:
+  using: composite
+  steps:
+    - id: size
+      shell: bash
+      env:
+        DEFAULT_SLOTS: ${{ inputs.slots }}
+        MAX_WORKERS: ${{ inputs.maximum }}
+        GIB_PER_WORKER: ${{ inputs.gib-per-worker }}
+      run: python3 "$GITHUB_ACTION_PATH/budget.py"

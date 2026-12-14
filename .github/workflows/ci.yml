@@ -14,3 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -v
+      - uses: ./runner-budget
+        id: budget
+        with:
+          maximum: '1'
+      - name: Verify the composite action exports its worker ceiling
+        env:
+          WORKERS: ${{ steps.budget.outputs.workers }}
+        run: test "$WORKERS" = 1
