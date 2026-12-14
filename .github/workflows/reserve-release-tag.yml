@@ -1,0 +1,44 @@
+name: Reserve release tag
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: JSON runner selector for the caller's metadata jobs
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  reserve:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'sourceblender'
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 3
+    steps:
+      # actionlint 1.7.12 does not yet type job.workflow_sha. Never fall
+      # back to the default branch when the workflow identity is absent.
+      - name: Validate the reusable workflow revision
+        env:
+          SHARED_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        shell: bash
+        run: '[[ "$SHARED_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sourceblender/.github
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Create or verify the immutable version ref
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 -I ../automation/scripts/reserve_release_tag.py

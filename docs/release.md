@@ -88,3 +88,27 @@ image set is required. The publisher checks every source manifest and existing
 version alias before writing any alias, then copies the frozen verified manifest
 bytes. A changed source tag, missing component or digest mismatch fails before
 publication. Existing callers omitting the input keep their current interface.
+
+## Automatic single-component release PRs
+
+Call `release-automerge.yml` on completion of the repository's PR checks.
+Filter the caller to same-repository pull requests from the Release Please
+branch for the repository name. Grant contents, pull requests and checks read.
+Pass only the release App key as `RELEASE_APP_KEY` and configure the caller's
+`RELEASE_APP_ID` variable. The App signs the squash merge so it triggers Main.
+The App may bypass approval only through a pull request. Keep the required
+GitHub Actions `check`, thread resolution, squash-only merges, linear history,
+force-push and deletion protection in a separate ruleset with no bypass.
+
+Call `reserve-release-tag.yml` on pushes to main that change the root
+`.release-please-manifest.json`. Grant contents write and pull requests read.
+It checks the merged PR and its single squash before creating a lightweight
+version tag. A conflicting ref stops the job. The tag is reserved promptly
+because a subsequent workflow edit may prevent tagging the earlier commit.
+
+Pin both calls to the same reviewed full commit SHA and pass a JSON runner
+selector as `runs-on`. Both jobs use their own workflow revision for scripts.
+The release branch must end in the repository name, the title must be
+`chore(main): release X.Y.Z`, and only the manifest and changelog may change.
+Keep Release Please, Dev readback, publication and production promotion in the
+caller. A Git tag alone cannot qualify an artifact for deployment.
