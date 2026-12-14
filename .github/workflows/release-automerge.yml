@@ -1,0 +1,67 @@
+name: release-automerge
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: JSON runner selector for the caller's metadata jobs
+        type: string
+        required: true
+    secrets:
+      RELEASE_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+jobs:
+  merge:
+    if: >-
+      ${{ github.event_name == 'workflow_run'
+      && github.repository_owner == 'sourceblender'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_branch == format('release-please--branches--main--components--{0}', github.event.repository.name)
+      && github.event.workflow_run.head_repository.full_name == github.repository }}
+    concurrency:
+      group: release-automerge
+      cancel-in-progress: false
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 5
+    steps:
+      # actionlint 1.7.12 does not yet type job.workflow_sha. Never fall
+      # back to the default branch when the workflow identity is absent.
+      - name: Validate the reusable workflow revision
+        env:
+          SHARED_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        shell: bash
+        run: '[[ "$SHARED_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sourceblender/.github
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          path: automation
+          persist-credentials: false
+      - name: Release App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          # Only what a merge or a branch update needs; every read uses the run's own token.
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Merge, update or leave the version pull request
+        timeout-minutes: 3
+        env:
+          READ_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: python3 -I automation/scripts/release_automerge.py
