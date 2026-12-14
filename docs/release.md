@@ -38,6 +38,11 @@ health is not `healthy`.
 
 - Publish, resolve and report are `uses:` of these shared workflows in every repo, never copies.
 - A version name is never moved to a different digest; cut a new version instead.
+- A commit's image is never rebuilt under its own name once a version is published from it.
+  Re-running a build, or changing build settings such as `zstd`, produces a new digest under
+  the same `:sha-<commit>`. The published version still names the old digest, so resolve then
+  refuses to deploy that version. That refusal is correct: cut a new version from a new commit
+  rather than re-running the old build.
 - A platform that builds from source (the LiveKit worker) calls resolve with `source-only: true`
   and no `images`: resolve still requires the published Release and its commit, and reads no
   image. Without `source-only`, an empty image list is refused, so forgetting `images` cannot
